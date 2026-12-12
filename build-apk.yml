@@ -1,0 +1,116 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.9 }
+      - name: Buat proyek Android
+        run: |
+          P=proj
+          mkdir -p $P/app/src/main/java/com/kotagelap/game $P/app/src/main/assets $P/app/src/main/res/mipmap-xxxhdpi
+          cat > $P/settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "KotaGelap"
+          include ':app'
+          EOF
+          cat > $P/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+          printf 'org.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\n' > $P/gradle.properties
+          cat > $P/app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.kotagelap.game'
+              compileSdk 34
+              defaultConfig { applicationId 'com.kotagelap.game'; minSdk 24; targetSdk 34; versionCode 1; versionName '4.0' }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          EOF
+          cat > $P/app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <application android:label="Kota Gelap 3D" android:icon="@mipmap/ic_launcher" android:allowBackup="true" android:usesCleartextTraffic="true" android:hardwareAccelerated="true">
+                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|density"
+                      android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > $P/app/src/main/java/com/kotagelap/game/MainActivity.java <<'EOF'
+          package com.kotagelap.game;
+          import android.annotation.SuppressLint;
+          import android.app.Activity;
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          public class MainActivity extends Activity {
+              private WebView web;
+              @SuppressLint("SetJavaScriptEnabled")
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  if (android.os.Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                  web = new WebView(this);
+                  web.setBackgroundColor(Color.parseColor("#101318"));
+                  web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false); s.setAllowFileAccess(true);
+                  s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                  web.setWebViewClient(new WebViewClient()); web.setWebChromeClient(new WebChromeClient());
+                  setContentView(web); web.loadUrl("file:///android_asset/index.html"); immersive();
+              }
+              private void immersive() {
+                  getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+              }
+              @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) immersive(); }
+              @Override protected void onPause() { super.onPause(); web.onPause(); }
+              @Override protected void onResume() { super.onResume(); web.onResume(); }
+              @Override public void onBackPressed() { }
+              @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+          }
+          EOF
+          pip install pillow -q
+          python3 - <<'PY'
+          from PIL import Image, ImageDraw
+          s=192; im=Image.new('RGB',(s,s),(16,19,24)); d=ImageDraw.Draw(im)
+          for i in range(6):
+              h=int(s*(.25+.07*i)); x=int(s*.08)+i*int(s*.145); d.rectangle([x,int(s*.8)-h,x+int(s*.13),int(s*.8)],fill=(60+i*8,66+i*6,80+i*5))
+          d.rectangle([0,int(s*.8),s,s],fill=(40,42,48)); d.ellipse([118,16,172,70],fill=(255,197,51))
+          im.save('proj/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png')
+          PY
+      - name: Masukkan game dan library (biar offline)
+        run: |
+          A=proj/app/src/main/assets
+          cp index.html $A/index.html
+          curl -sSfL -o $A/three.min.js https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js
+          curl -sSfL -o $A/peerjs.min.js https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js
+          sed -i 's#https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js#three.min.js#; s#https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js#peerjs.min.js#' $A/index.html
+      - name: Build APK
+        working-directory: proj
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KotaGelap-APK
+          path: proj/app/build/outputs/apk/debug/app-debug.apk
